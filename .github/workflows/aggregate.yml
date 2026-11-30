@@ -12,7 +12,7 @@ jobs:
   aggregate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - name: Configure git (脚本内 commit 需要，须在同步前配置)
         run: |
