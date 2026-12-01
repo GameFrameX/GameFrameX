@@ -28,22 +28,58 @@
 //  ==========================================================================================
 
 
-using GameFrameX.Apps.Common.Session;
+using GameFrameX.Core.Session;
 using GameFrameX.Apps.Game.ConnectFour.Component;
 using GameFrameX.Apps.Game.ConnectFour.Entity;
 using GameFrameX.Hotfix.Logic.Game.Room;
+using GameFrameX.Capability.Online.Abstractions.Contracts;
 
 namespace GameFrameX.Hotfix.Logic.Game.ConnectFour;
 
 public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGameComponent, ConnectFourGameListState>
 {
-    public async Task OnReqGameInfoAsync(ReqConnectFourGameInfo request, RespConnectFourGameInfo response)
+    public async Task OnReqGameInfoAsync(long roleId, ReqConnectFourGameInfo request, RespConnectFourGameInfo response)
     {
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
         if (!CheckRoom(room, response))
         {
             return;
+        }
+
+        // 成员校验（桥路径与本地回退路径同判）：对局数据只对房间成员可见，
+        // 任意登录角色不得仅凭 RoomId 窥探他人对局。
+        if (!room.PlayerIds.Contains(roleId))
+        {
+            response.ErrorCode = (int)OperationStatusCode.Forbidden;
+            return;
+        }
+
+        // 对局桥路径（online-match 能力启用时独占）：查询平台对局生命周期投影并驱动房间状态映射；
+        // 棋盘明细取本地回显镜像（同一落子序列与平台权威棋盘一致，镜像仅为协议回显，非裁决依据）。
+        // 桥查询失败按红线显式回传错误码（平台 -1001 以下错误段），绝不以「成功 + 空数据」静默掩盖。
+        if (ConnectFourMatchBridge.IsBridgeEnabled)
+        {
+            var infoResult = await ConnectFourMatchBridge.TryGetGameInfoAsync(roleId, room.RoomId, room.Round);
+            if (infoResult.Handled)
+            {
+                if (infoResult.View == null)
+                {
+                    response.ErrorCode = infoResult.ErrorCode;
+                    return;
+                }
+
+                await ConnectFourMatchBridge.ApplyRoomStateAsync(roomAgent, room, infoResult.View);
+                var mirrored = GetOrCreateGame(room.RoomId, room.Round, room.PlayerIds);
+                if (mirrored.WinnerRoleId == 0 && infoResult.View.WinnerPlayerId != 0)
+                {
+                    mirrored.WinnerRoleId = infoResult.View.WinnerPlayerId;
+                    mirrored.CurrentPlayerId = 0;
+                }
+
+                response.GameInfo = ToMessage(mirrored, room.PlayerIds);
+                return;
+            }
         }
 
         var game = GetOrCreateGame(room.RoomId, room.Round, room.PlayerIds);
@@ -67,8 +103,8 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
             return;
         }
 
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
         if (!CheckRoom(room, response))
         {
             return;
@@ -79,6 +115,59 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
             response.ErrorCode = (int)OperationStatusCode.Forbidden;
             response.GameInfo = BuildGameInfo(room);
             return;
+        }
+
+        // 对局桥路径（online-match 能力启用时独占）：平台权威裁决（回合 / 重力落子 / 四连）→
+        // 成功后本地镜像同步落子并按平台结算事实驱动房间状态映射 + 全员推送；
+        // 平台结算随后经结算管线发奖（统一资产入口）并投影写默认榜。
+        if (ConnectFourMatchBridge.IsBridgeEnabled)
+        {
+            var submitResult = await ConnectFourMatchBridge.TrySubmitMoveAsync(roleId, room.RoomId, room.Round, request.Column);
+            if (submitResult.Handled)
+            {
+                if (submitResult.View == null)
+                {
+                    // 桥失败错误码显式透传（平台 -1001 以下错误段，与开局路径同口径），
+                    // 不坍缩为通用不可处理码，客户端可区分资源不存在 / 作用域拒绝等失败原因。
+                    response.ErrorCode = submitResult.ErrorCode;
+                    response.GameInfo = null;
+                    return;
+                }
+
+                var mirrored = GetOrCreateGame(room.RoomId, room.Round, room.PlayerIds);
+                if (mirrored.WinnerRoleId == 0 && !mirrored.IsDraw)
+                {
+                    var mirrorRow = ConnectFourBoardLogic.FindDropRow(mirrored.Board, request.Column);
+                    if (mirrorRow >= 0)
+                    {
+                        mirrored.Board[mirrorRow * ConnectFourBoardLogic.Width + request.Column] = room.PlayerIds.IndexOf(roleId) + 1;
+                        mirrored.MoveCount++;
+                        mirrored.LastMoveColumn = request.Column;
+                        mirrored.LastMoveRow = mirrorRow;
+                        mirrored.CurrentPlayerId = room.PlayerIds.FirstOrDefault(otherRoleId => otherRoleId != roleId);
+                    }
+
+                    if (submitResult.View.WinnerPlayerId != 0)
+                    {
+                        mirrored.WinnerRoleId = submitResult.View.WinnerPlayerId;
+                        mirrored.CurrentPlayerId = 0;
+                    }
+                    else if (submitResult.View.State == OnlineMatchBridgeGameState.Completed ||
+                             submitResult.View.State == OnlineMatchBridgeGameState.SettlementFailed ||
+                             submitResult.View.State == OnlineMatchBridgeGameState.Terminated)
+                    {
+                        // 平台终局且无胜者 = 平局投影。
+                        mirrored.IsDraw = true;
+                        mirrored.CurrentPlayerId = 0;
+                    }
+                }
+
+                await ConnectFourMatchBridge.ApplyRoomStateAsync(roomAgent, room, submitResult.View);
+                await OwnerComponent.WriteStateAsync();
+                response.GameInfo = ToMessage(mirrored, room.PlayerIds);
+                await NotifyGameChangedAsync(room.PlayerIds, response.GameInfo);
+                return;
+            }
         }
 
         var game = GetOrCreateGame(room.RoomId, room.Round, room.PlayerIds);
@@ -117,18 +206,18 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
         {
             game.WinnerRoleId = roleId;
             game.CurrentPlayerId = 0;
-            await roomAgent.EnterSettling(room.RoomId);
+            await roomAgent.EnterSettlingAsync(room.RoomId);
             await OwnerComponent.WriteStateAsync();
-            await roomAgent.MarkSettled(room.RoomId);
+            await roomAgent.MarkSettledAsync(room.RoomId);
         }
         else if (ConnectFourBoardLogic.IsBoardFull(game.Board))
         {
             // 棋盘落满且无四连，判定平局。
             game.IsDraw = true;
             game.CurrentPlayerId = 0;
-            await roomAgent.EnterSettling(room.RoomId);
+            await roomAgent.EnterSettlingAsync(room.RoomId);
             await OwnerComponent.WriteStateAsync();
-            await roomAgent.MarkSettled(room.RoomId);
+            await roomAgent.MarkSettledAsync(room.RoomId);
         }
         else
         {
@@ -150,11 +239,24 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
             return;
         }
 
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
         if (!CheckRoom(room, response))
         {
             return;
+        }
+
+        // 桥路径下房间终态推进以平台结算事实为权威，而结算经平台 outbox 异步落定——
+        // 客户端制胜后立即「再来一局」时房间可能仍处 Playing/Settling 结算窗口。
+        // 先以桥视图刷新房间状态（与查询路径同款映射），避免结算窗口把合法重开误判为 Forbidden。
+        if (ConnectFourMatchBridge.IsBridgeEnabled && room.Status != RoomStatus.Settled)
+        {
+            var refreshResult = await ConnectFourMatchBridge.TryGetGameInfoAsync(roleId, room.RoomId, room.Round);
+            if (refreshResult.Handled && refreshResult.View != null)
+            {
+                await ConnectFourMatchBridge.ApplyRoomStateAsync(roomAgent, room, refreshResult.View);
+                room = await roomAgent.GetRoomAsync(request.RoomId);
+            }
         }
 
         if (room.OwnerRoleId != roleId || room.Status != RoomStatus.Settled)
@@ -164,7 +266,38 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
             return;
         }
 
-        var roomInfo = await roomAgent.RestartRoomGame(room.RoomId);
+        // 对局桥路径（online-match 能力启用时独占）：桥以新局号先行创建新平台对局（确定性局号幂等）→
+        // 成功后旧链 RestartRoomGame（round++ → Playing）完成房间推进，本地镜像按新局号重置。
+        if (ConnectFourMatchBridge.IsBridgeEnabled)
+        {
+            var nextRoundResult = await ConnectFourMatchBridge.TryStartNextRoundAsync(roleId, room.RoomId, room.Round + 1, room.PlayerIds);
+            if (nextRoundResult.Handled)
+            {
+                if (nextRoundResult.View == null)
+                {
+                    // 桥失败错误码显式透传（平台 -1001 以下错误段，与开局路径同口径）。
+                    response.ErrorCode = nextRoundResult.ErrorCode;
+                    response.GameInfo = null;
+                    return;
+                }
+
+                var restarted = await roomAgent.RestartRoomGameAsync(room.RoomId);
+                if (restarted == null || restarted.Status != RoomStatus.Playing)
+                {
+                    response.ErrorCode = (int)OperationStatusCode.Unprocessable;
+                    response.GameInfo = BuildGameInfo(room);
+                    return;
+                }
+
+                var newGame = GetOrCreateGame(room.RoomId, room.Round, room.PlayerIds);
+                await OwnerComponent.WriteStateAsync();
+                response.GameInfo = ToMessage(newGame, room.PlayerIds);
+                await NotifyGameChangedAsync(room.PlayerIds, response.GameInfo);
+                return;
+            }
+        }
+
+        var roomInfo = await roomAgent.RestartRoomGameAsync(room.RoomId);
         if (roomInfo == null || roomInfo.Status != RoomStatus.Playing)
         {
             response.ErrorCode = (int)OperationStatusCode.Unprocessable;
@@ -293,7 +426,7 @@ public class ConnectFourGameComponentAgent : StateComponentAgent<ConnectFourGame
 
         foreach (var roleId in playerIds)
         {
-            var session = SessionManager.GetByRoleId(roleId);
+            var session = PlayerSessionManager.Instance.GetByPlayerId(roleId);
             if (session != null)
             {
                 await session.WriteAsync(notify);

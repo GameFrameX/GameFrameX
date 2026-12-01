@@ -1,35 +1,4 @@
-// ==========================================================================================
-//  GameFrameX 组织及其衍生项目的版权、商标、专利及其他相关权利
-//  GameFrameX organization and its derivative projects' copyrights, trademarks, patents, and related rights
-//  均受中华人民共和国及相关国际法律法规保护。
-//  are protected by the laws of the People's Republic of China and relevant international regulations.
-//  
-//  使用本项目须严格遵守相应法律法规及开源许可证之规定。
-//  Usage of this project must strictly comply with applicable laws, regulations, and open-source licenses.
-//  
-//  本项目采用 MIT 许可证与 Apache License 2.0 双许可证分发，
-//  This project is dual-licensed under the MIT License and Apache License 2.0,
-//  完整许可证文本请参见源代码根目录下的 LICENSE 文件。
-//  please refer to the LICENSE file in the root directory of the source code for the full license text.
-//  
-//  禁止利用本项目实施任何危害国家安全、破坏社会秩序、
-//  It is prohibited to use this project to engage in any activities that endanger national security, disrupt social order,
-//  侵犯他人合法权益等法律法规所禁止的行为！
-//  or infringe upon the legitimate rights and interests of others, as prohibited by laws and regulations!
-//  因基于本项目二次开发所产生的一切法律纠纷与责任，
-//  Any legal disputes and liabilities arising from secondary development based on this project
-//  本项目组织与贡献者概不承担。
-//  shall be borne solely by the developer; the project organization and contributors assume no responsibility.
-//  
-//  GitHub 仓库：https://github.com/GameFrameX
-//  GitHub Repository: https://github.com/GameFrameX
-//  Gitee  仓库：https://gitee.com/GameFrameX
-//  Gitee Repository:  https://gitee.com/GameFrameX
-//  官方文档：https://gameframex.doc.alianblank.com/
-//  Official Documentation: https://gameframex.doc.alianblank.com/
-// ==========================================================================================
-
-using GameFrameX.Apps.Common.Session;
+using GameFrameX.Core.Session;
 using GameFrameX.Apps.Game.RockPaperScissors.Component;
 using GameFrameX.Apps.Game.RockPaperScissors.Entity;
 using GameFrameX.Hotfix.Logic.Game.Room;
@@ -38,10 +7,10 @@ namespace GameFrameX.Hotfix.Logic.Game.RockPaperScissors;
 
 public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaperScissorsGameComponent, RockPaperScissorsGameListState>
 {
-    public async Task OnReqGameInfoAsync(ReqRockPaperScissorsGameInfo request, RespRockPaperScissorsGameInfo response)
+    public async Task OnReqGameInfoAsync(long playerId, ReqRockPaperScissorsGameInfo request, RespRockPaperScissorsGameInfo response)
     {
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
         if (!CheckRoom(room, response))
         {
             return;
@@ -51,9 +20,9 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
         response.GameInfo = ToMessage(game, room.PlayerIds, CanRevealGestures(room.Status));
     }
 
-    public async Task OnSubmitGestureAsync(long roleId, ReqSubmitRockPaperScissorsGesture request, RespSubmitRockPaperScissorsGesture response)
+    public async Task OnSubmitGestureAsync(long playerId, ReqSubmitRockPaperScissorsGesture request, RespSubmitRockPaperScissorsGesture response)
     {
-        if (!CheckRoleId(roleId, response))
+        if (!CheckPlayerId(playerId, response))
         {
             return;
         }
@@ -64,14 +33,15 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
             return;
         }
 
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
+
         if (!CheckRoom(room, response))
         {
             return;
         }
 
-        if (room.Status != RoomStatus.Playing || !room.PlayerIds.Contains(roleId))
+        if (room.Status != RoomStatus.Playing || !room.PlayerIds.Contains(playerId))
         {
             response.ErrorCode = (int)OperationStatusCode.Forbidden;
             response.GameInfo = BuildGameInfo(room, false);
@@ -79,21 +49,21 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
         }
 
         var game = GetOrCreateGame(room.RoomId, room.Round);
-        if (game.GestureMap.ContainsKey(roleId))
+        if (game.GestureMap.ContainsKey(playerId))
         {
             response.ErrorCode = (int)OperationStatusCode.HasExist;
             response.GameInfo = ToMessage(game, room.PlayerIds, false);
             return;
         }
 
-        game.GestureMap[roleId] = request.Gesture;
+        game.GestureMap[playerId] = request.Gesture;
         var revealGestures = false;
         if (game.GestureMap.Count == room.PlayerIds.Count)
         {
-            await roomAgent.EnterSettling(room.RoomId);
+            await roomAgent.EnterSettlingAsync(room.RoomId);
             game.WinnerRoleId = CalculateWinner(room.PlayerIds, game);
             await OwnerComponent.WriteStateAsync();
-            await roomAgent.MarkSettled(room.RoomId);
+            await roomAgent.MarkSettledAsync(room.RoomId);
             revealGestures = true;
         }
         else
@@ -105,28 +75,29 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
         await NotifyGameChangedAsync(room.PlayerIds, response.GameInfo);
     }
 
-    public async Task OnRestartGameAsync(long roleId, ReqRestartRockPaperScissorsGame request, RespRestartRockPaperScissorsGame response)
+    public async Task OnRestartGameAsync(long playerId, ReqRestartRockPaperScissorsGame request, RespRestartRockPaperScissorsGame response)
     {
-        if (!CheckRoleId(roleId, response))
+        if (!CheckPlayerId(playerId, response))
         {
             return;
         }
 
-        var roomAgent = await ActorManager.GetComponentAgent<RoomComponentAgent>();
-        var room = await roomAgent.GetRoom(request.RoomId);
+        var roomAgent = await ActorManager.GetComponentAgentAsync<RoomComponentAgent>();
+        var room = await roomAgent.GetRoomAsync(request.RoomId);
+
         if (!CheckRoom(room, response))
         {
             return;
         }
 
-        if (room.OwnerRoleId != roleId || room.Status != RoomStatus.Settled)
+        if (room.OwnerRoleId != playerId || room.Status != RoomStatus.Settled)
         {
             response.ErrorCode = (int)OperationStatusCode.Forbidden;
             response.GameInfo = BuildGameInfo(room, CanRevealGestures(room.Status));
             return;
         }
 
-        var roomInfo = await roomAgent.RestartRoomGame(room.RoomId);
+        var roomInfo = await roomAgent.RestartRoomGameAsync(room.RoomId);
         if (roomInfo == null || roomInfo.Status != RoomStatus.Playing)
         {
             response.ErrorCode = (int)OperationStatusCode.Unprocessable;
@@ -171,9 +142,9 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
         return game;
     }
 
-    private static bool CheckRoleId(long roleId, IResponseMessage response)
+    private static bool CheckPlayerId(long playerId, IResponseMessage response)
     {
-        if (roleId > 0)
+        if (playerId > 0)
         {
             return true;
         }
@@ -213,16 +184,16 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
             return 0;
         }
 
-        var firstRoleId = playerIds[0];
-        var secondRoleId = playerIds[1];
-        var firstGesture = game.GestureMap[firstRoleId];
-        var secondGesture = game.GestureMap[secondRoleId];
+        var firstPlayerId = playerIds[0];
+        var secondPlayerId = playerIds[1];
+        var firstGesture = game.GestureMap[firstPlayerId];
+        var secondGesture = game.GestureMap[secondPlayerId];
         if (firstGesture == secondGesture)
         {
             return 0;
         }
 
-        return IsFirstWin(firstGesture, secondGesture) ? firstRoleId : secondRoleId;
+        return IsFirstWin(firstGesture, secondGesture) ? firstPlayerId : secondPlayerId;
     }
 
     private static bool IsFirstWin(RockPaperScissorsGesture firstGesture, RockPaperScissorsGesture secondGesture)
@@ -244,11 +215,11 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
             RoomId = game.RoomId,
             Round = game.Round,
             WinnerPlayerId = revealGestures ? game.WinnerRoleId : 0,
-            Players = playerIds.Select(roleId => new RockPaperScissorsPlayerInfo
+            Players = playerIds.Select(playerId => new RockPaperScissorsPlayerInfo
             {
-                PlayerId = roleId,
-                HasGesture = game.GestureMap.ContainsKey(roleId),
-                Gesture = revealGestures && game.GestureMap.TryGetValue(roleId, out var gesture) ? gesture : RockPaperScissorsGesture.None,
+                PlayerId = playerId,
+                HasGesture = game.GestureMap.ContainsKey(playerId),
+                Gesture = revealGestures && game.GestureMap.TryGetValue(playerId, out var gesture) ? gesture : RockPaperScissorsGesture.None,
             }).ToList(),
         };
     }
@@ -269,9 +240,9 @@ public class RockPaperScissorsGameComponentAgent : StateComponentAgent<RockPaper
             GameInfo = gameInfo,
         };
 
-        foreach (var roleId in playerIds)
+        foreach (var playerId in playerIds)
         {
-            var session = SessionManager.GetByRoleId(roleId);
+            var session = PlayerSessionManager.Instance.GetByPlayerId(playerId);
             if (session != null)
             {
                 await session.WriteAsync(notify);

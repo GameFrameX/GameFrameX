@@ -3,7 +3,7 @@
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
-        <LangVersion>10</LangVersion>
+
         <Nullable>disable</Nullable>
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
@@ -11,12 +11,24 @@
 
     <ItemGroup>
         <ProjectReference Include="..\GameFrameX.Hotfix\GameFrameX.Hotfix.csproj" />
+        <ProjectReference Include="..\GameFrameX.Launcher\GameFrameX.Launcher.csproj" />
+        <PackageReference Include="GameFrameX.Capability.Hosting.Abstractions" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Hosting.AdminApi" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Hosting.Core" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Abstractions" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Social" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Matchmaking" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Match" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Assets" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Leaderboard" Version="2.0.0-preview.2" />
+        <PackageReference Include="GameFrameX.Capability.Online.Competition" Version="2.0.0-preview.2" />
     </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
         <PackageReference Include="xunit" Version="2.9.0" />
         <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+        <PackageReference Include="GameFrameX.DataBase.Sqlite" Version="2.0.0-preview.2" />
     </ItemGroup>
 
     <Target Name="RemoveOpenApiSourceGeneratorFromTests" BeforeTargets="CoreCompile">

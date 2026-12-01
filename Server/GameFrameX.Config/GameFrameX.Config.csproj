@@ -14,8 +14,8 @@
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Include="GameFrameX.Core.Config" Version="1.13.0" />
-      <PackageReference Include="GameFrameX.Foundation.Logger" Version="2.5.1" />
+      <PackageReference Include="GameFrameX.Core.Config" Version="1.13.7" />
+      <PackageReference Include="GameFrameX.Foundation.Logger" Version="5.1.0" />
     </ItemGroup>
 
 </Project>

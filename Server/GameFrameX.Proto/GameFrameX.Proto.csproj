@@ -6,7 +6,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <PackageReference Include="GameFrameX.NetWork" Version="1.13.0" />
+      <PackageReference Include="GameFrameX.Network" Version="2.0.0-preview.2" />
     </ItemGroup>
 
     <ItemGroup>

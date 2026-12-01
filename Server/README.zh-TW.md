@@ -22,7 +22,9 @@
 
 ## 項目簡介
 
-GameFrameX Server 是基於 C# .NET 10.0 開發的高效能遊戲伺服器框架，採用 **Actor 模型**設計，支援**熱更新**機制。框架將持久化狀態與業務邏輯嚴格分離，專為多人線上遊戲場景設計。
+**用 GameFrameX 做一個遊戲** —— 本倉是 GameFrameX 官方遊戲倉：以 2.0 NuGet 包消費框架能力，內建「開服 → 匹配 → 對局 → 結算 → 排行榜」最短閉環活演示（四子棋接 Online 能力橋），同時是你起一個自己遊戲的起點模板。框架本體在 Server.Source 框架倉演進；本倉以 Issue / 示例需求反向驅動框架倉 backlog，禁止代碼反向拷貝。
+
+底層基於 C# .NET 10.0 與 **Actor 模型**，支援**熱更新**，持久化狀態與業務邏輯嚴格分離。
 
 > 設計理念：大道至簡，以簡化繁
 
@@ -106,6 +108,8 @@ docker compose up -d mongodb
 
 再編譯並從輸出目錄啟動 Launcher：
 
+> 還原相依套件時會從 nuget.org 下載公開的 GameFrameX `2.0.0-preview.2` 套件。
+
 ```bash
 git clone https://github.com/GameFrameX/Server_main.git
 cd Server_main
@@ -176,6 +180,9 @@ dotnet GameFrameX.Launcher.dll \
 | 健康檢查 | `http://localhost:29090/health` | 服務健康狀態 |
 | 指標監控 | `http://localhost:29090/metrics` | Prometheus 指標 |
 | 測試介面 | `http://localhost:28080/game/api/test` | HTTP 連通性測試 |
+| Online 管理面 | `http://localhost:28090/online/admin/{action}` | Online 能力管理面（`Configs/app_config.json` 經 `Online.EnableAdminApi` 預設開啟） |
+
+> **安全說明**：Online 管理面當前**沒有鑑權**，且預設監聽**所有網卡**（`0.0.0.0`，連接埠取 `OnlineAdminPort`）。請僅保留在受信任的內網——用防火牆/安全群組加以限制，或在把伺服器暴露到不可信網路前將 `Online.EnableAdminApi` 設為 `false`。
 
 ## 專案結構
 
@@ -385,15 +392,15 @@ internal sealed class HeartBeatHandler
 
 ### 事件處理
 
-使用 `[Event]` 特性綁定事件 ID，框架自動分發給對應的 ComponentAgent。
+使用 `[Event]` 特性綁定事件參數類型，框架自動分發給對應的 ComponentAgent。
 
 ```csharp
-[Event(EventId.PlayerLogin)]
-internal sealed class PlayerLoginEventHandler : EventListener<PlayerComponentAgent>
+[Event(typeof(OnRoleOnlineEventArgs))]
+internal sealed class PlayerOnlineEventListener : EventListener<PlayerComponentAgent>
 {
-    protected override Task HandleEvent(PlayerComponentAgent agent, GameEventArgs args)
+    protected override Task HandleEventAsync(PlayerComponentAgent agent, GameEventArgs gameEventArgs)
     {
-        return agent.OnLogin();
+        return Task.CompletedTask;
     }
 }
 ```
@@ -529,8 +536,8 @@ flowchart TB
             Admin["Admin<br/>Admin · Client · Hub API"]
             subgraph GameServers["Game servers"]
                 direction TB
-                Server["Server<br/>NuGet framework"]
-                ServerSource["Server.Source<br/>source framework"]
+                Server["Server<br/>official game repo (this repo)"]
+                ServerSource["Server.Source<br/>framework repo (NuGet)"]
             end
         end
     end

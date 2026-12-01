@@ -22,7 +22,9 @@
 
 ## プロジェクト概要
 
-GameFrameX Server は、C# .NET 10.0 で構築された高性能ゲームサーバーフレームワークです。**Actor モデル**アーキテクチャと**ホットアップデート**機能を備えています。永続的な状態とビジネスロジックを厳密に分離し、マルチプレイオンラインゲームのシナリオに特化して設計されています。
+**GameFrameX でゲームを作る** —— 本リポジトリは GameFrameX 公式ゲームリポジトリです。2.0 NuGet パッケージでフレームワーク機能を利用し、「起動 → マッチング → 対局 → 決済 → ランキング」の最短ループのライブデモ（四目並べを Online 能力ブリッジに接続）を同梱、あなた自身のゲームの出発テンプレートでもあります。フレームワーク本体は Server.Source リポジトリで進化し、本リポジトリは Issue / サンプル要件を通じてそのバックログを駆動します。コードの逆流コピーは禁止です。
+
+基盤は C# .NET 10.0 と **Actor モデル**、**ホットアップデート**対応、永続状態とビジネスロジックの厳格な分離。
 
 > 設計哲学：複雑さよりもシンプルさを
 
@@ -106,6 +108,8 @@ docker compose up -d mongodb
 
 その後、ビルドして出力ディレクトリから Launcher を起動します。
 
+> 依存関係を復元すると、nuget.org から公開済みの GameFrameX `2.0.0-preview.2` パッケージがダウンロードされます。
+
 ```bash
 git clone https://github.com/GameFrameX/Server_main.git
 cd Server_main
@@ -176,6 +180,9 @@ dotnet GameFrameX.Launcher.dll \
 | ヘルスチェック | `http://localhost:29090/health` | サービスのヘルス状態 |
 | メトリクス | `http://localhost:29090/metrics` | Prometheus メトリクス |
 | テスト API | `http://localhost:28080/game/api/test` | HTTP 接続テスト |
+| Online 管理 API | `http://localhost:28090/online/admin/{action}` | Online 能力管理面（`Configs/app_config.json` の `Online.EnableAdminApi` で既定有効） |
+
+> **セキュリティ注記**：Online 管理 API は現在**認証なし**で、既定では**全ネットワークインターフェース**（`0.0.0.0`、ポートは `OnlineAdminPort`）でリッスンします。信頼できる内部ネットワークのみで使用し、ファイアウォール／セキュリティグループで保護するか、信頼できないネットワークに公開する前に `Online.EnableAdminApi` を `false` に設定してください。
 
 ## プロジェクト構成
 
@@ -385,15 +392,15 @@ internal sealed class HeartBeatHandler
 
 ### イベント処理
 
-`[Event]` 属性を使用してイベント ID をバインドします。フレームワークが自動的に対応する ComponentAgent にディスパッチします。
+`[Event]` 属性を使用してイベント引数の型をバインドします。フレームワークが自動的に対応する ComponentAgent にディスパッチします。
 
 ```csharp
-[Event(EventId.PlayerLogin)]
-internal sealed class PlayerLoginEventHandler : EventListener<PlayerComponentAgent>
+[Event(typeof(OnRoleOnlineEventArgs))]
+internal sealed class PlayerOnlineEventListener : EventListener<PlayerComponentAgent>
 {
-    protected override Task HandleEvent(PlayerComponentAgent agent, GameEventArgs args)
+    protected override Task HandleEventAsync(PlayerComponentAgent agent, GameEventArgs gameEventArgs)
     {
-        return agent.OnLogin();
+        return Task.CompletedTask;
     }
 }
 ```
@@ -529,8 +536,8 @@ flowchart TB
             Admin["Admin<br/>Admin · Client · Hub API"]
             subgraph GameServers["Game servers"]
                 direction TB
-                Server["Server<br/>NuGet framework"]
-                ServerSource["Server.Source<br/>source framework"]
+                Server["Server<br/>official game repo (this repo)"]
+                ServerSource["Server.Source<br/>framework repo (NuGet)"]
             end
         end
     end
